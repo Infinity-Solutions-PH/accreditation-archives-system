@@ -78,9 +78,15 @@ class AuthController extends Controller
 
             activity()
                 ->useLog('authentication')
+                ->event('login')
                 ->performedOn($user)
                 ->causedBy($user)
-                ->log('User logged in via institutional credentials.');
+                ->withProperties([
+                    'action' => 'Login',
+                    'causer_name' => $user->name,
+                    'causer_email' => $user->email,
+                ])
+                ->log("{$user->name} logged in via institutional credentials.");
 
             if ($user->role_status === 'pending') {
                 return redirect()->route('onboarding.pending');

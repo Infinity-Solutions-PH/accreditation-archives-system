@@ -1,7 +1,7 @@
 <script setup>
 import AppLayout from '@shared/Layouts/App.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { CalendarDays, FolderArchive, ArrowRight, Clock, MapPin, Milestone, LayoutGrid, List } from 'lucide-vue-next';
+import { CalendarDays, FolderArchive, ArrowRight, Clock, MapPin, Milestone, LayoutGrid, List, Lock } from 'lucide-vue-next';
 import { ref } from 'vue';
 
 defineOptions({ layout: AppLayout });
@@ -11,6 +11,10 @@ const props = defineProps({
     activeTab: String,
     accreditor: Object
 });
+
+const isEventFrozen = (event) => {
+    return Boolean(event?.is_frozen) || props.activeTab !== 'active';
+};
 
 const viewMode = ref(new URLSearchParams(window.location.search).get('view') || 'grid');
 
@@ -90,10 +94,11 @@ const switchView = (mode) => {
                                 <Milestone class="size-6" />
                             </div>
                             <div 
-                                class="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider"
-                                :class="activeTab === 'active' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'"
+                                class="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1"
+                                :class="!isEventFrozen(event) ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'"
                             >
-                                {{ activeTab === 'active' ? 'Active' : 'Archived' }}
+                                <Lock v-if="isEventFrozen(event)" class="size-3" />
+                                {{ !isEventFrozen(event) ? 'Active' : 'Frozen • Archived' }}
                             </div>
                         </div>
 
@@ -114,12 +119,21 @@ const switchView = (mode) => {
                         </div>
 
                         <Link 
+                            v-if="!isEventFrozen(event)"
                             :href="route('areas', { event: event.slug })"
                             class="w-full py-3 bg-slate-50 dark:bg-slate-700/50 hover:bg-primary hover:text-white text-slate-700 dark:text-slate-200 font-semibold rounded-xl transition-all flex items-center justify-center gap-2"
                         >
                             View Details
                             <ArrowRight class="size-4" />
                         </Link>
+                        <div
+                            v-else
+                            class="w-full py-3 px-4 bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-semibold rounded-xl flex items-center justify-center gap-2 cursor-not-allowed select-none"
+                            title="This accreditation event has concluded and its virtual drive is closed."
+                        >
+                            <Lock class="size-4 shrink-0" />
+                            <span class="text-sm">Event Frozen — Drive Closed</span>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -147,10 +161,11 @@ const switchView = (mode) => {
                                             <p class="font-bold text-slate-900 dark:text-white">{{ event.title }}</p>
                                             <div class="flex items-center gap-2 mt-0.5">
                                                 <span 
-                                                    class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase"
-                                                    :class="activeTab === 'active' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'"
+                                                    class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase inline-flex items-center gap-1"
+                                                    :class="!isEventFrozen(event) ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'"
                                                 >
-                                                    {{ activeTab === 'active' ? 'Active' : 'Archived' }}
+                                                    <Lock v-if="isEventFrozen(event)" class="size-2.5" />
+                                                    {{ !isEventFrozen(event) ? 'Active' : 'Frozen • Archived' }}
                                                 </span>
                                             </div>
                                         </div>
@@ -164,12 +179,21 @@ const switchView = (mode) => {
                                 </td>
                                 <td class="px-6 py-4 text-right">
                                     <Link 
+                                        v-if="!isEventFrozen(event)"
                                         :href="route('areas', { event: event.slug })"
                                         class="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-primary hover:text-white rounded-lg text-sm font-bold transition-all shadow-sm"
                                     >
                                         Open Drive
                                         <ArrowRight class="size-4" />
                                     </Link>
+                                    <span
+                                        v-else
+                                        class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold cursor-not-allowed select-none"
+                                        title="This accreditation event has concluded and its virtual drive is closed."
+                                    >
+                                        <Lock class="size-3.5" />
+                                        Event Frozen
+                                    </span>
                                 </td>
                             </tr>
                         </tbody>

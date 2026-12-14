@@ -16,6 +16,16 @@ class CommentController extends Controller
      */
     public function index(Request $request, AccreditationEvent $event, Area $area)
     {
+        $user = auth('web')->user() ?? auth('accreditor')->user();
+        if ($user instanceof \App\Models\Accreditor) {
+            if (!$user->events()->where('accreditation_events.id', $event->id)->exists()) {
+                return response()->json(['message' => 'Unauthorized.'], 403);
+            }
+            if ($event->isFrozen()) {
+                return response()->json(['message' => 'This accreditation event is archived and its virtual drive is frozen.'], 403);
+            }
+        }
+
         $comments = Comment::where('accreditation_event_id', $event->id)
             ->where('area_id', $area->id)
             ->whereNull('parent_id')
@@ -28,9 +38,9 @@ class CommentController extends Controller
 
     public function store(Request $request, AccreditationEvent $event, Area $area)
     {
-        // Check if event is archived/expired - comments disabled
-        if ($event->expires_at && $event->expires_at < now()) {
-            return response()->json(['message' => 'Commenting is disabled for archived events.'], 403);
+        // Check if event is archived/completed/expired - comments disabled
+        if ($event->isFrozen()) {
+            return response()->json(['message' => 'Commenting is disabled for archived or completed events.'], 403);
         }
 
         $request->validate([

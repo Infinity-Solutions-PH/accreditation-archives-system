@@ -112,9 +112,15 @@ class GoogleAuthController extends Controller
 
             activity()
                 ->useLog('authentication')
+                ->event('login')
                 ->performedOn($user)
                 ->causedBy($user)
-                ->log('User logged in via Google Auth');
+                ->withProperties([
+                    'action' => 'Google Login',
+                    'causer_name' => $user->name,
+                    'causer_email' => $user->email,
+                ])
+                ->log("{$user->name} logged in via Google Auth");
             
             if ($user->role_status === 'pending') {
                 return redirect()->route('onboarding.pending');
@@ -145,20 +151,17 @@ class GoogleAuthController extends Controller
 
             activity()
                 ->useLog('authentication')
+                ->event('login')
                 ->performedOn($accreditor)
                 ->causedBy($accreditor)
-                ->log('Accreditor logged in via Google Auth');
+                ->withProperties([
+                    'action' => 'Google Login',
+                    'causer_name' => $accreditor->name,
+                    'causer_email' => $accreditor->email,
+                ])
+                ->log("{$accreditor->name} (Accreditor) logged in via Google Auth");
 
-            $latestEvent = AccreditationEvent::where('status', 'active')->latest()->first();
-
-            if (!$latestEvent) {
-                return redirect()->route('accreditor.no-active-event');
-            }
-
-            return redirect()->route('file-archives', [
-                'type' => 'event',
-                'event_id' => $latestEvent->id
-            ]);
+            return redirect()->intended(route('accreditor.dashboard'));
         }
 
         return redirect()->intended('/file-archives?type=personal');

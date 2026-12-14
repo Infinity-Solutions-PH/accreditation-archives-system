@@ -21,27 +21,27 @@ class AppServiceProvider extends ServiceProvider
     {
         \App\Models\File::observe(\App\Observers\FileObserver::class);
 
-        Event::listen(function (Login $event) {
-            $isGoogle = request()->routeIs('google.callback');
-            $loginType = $isGoogle ? 'Google System Login' : 'System Login';
-
-            /** @var \Illuminate\Database\Eloquent\Model $user */
-            $user = $event->user;
-
-            activity()
-                ->causedBy($user)
-                ->withProperties(['ip' => request()->ip(), 'user_agent' => request()->userAgent()])
-                ->log($loginType . ' from ' . request()->ip() . ' and ' . request()->userAgent());
-        });
-
         Event::listen(function (Logout $event) {
-            /** @var \Illuminate\Database\Eloquent\Model $user */
+            /** @var \Illuminate\Database\Eloquent\Model|null $user */
             $user = $event->user;
+            if (!$user) {
+                return;
+            }
 
+            $name = $user->name ?? 'User';
             activity()
+                ->useLog('authentication')
+                ->event('logout')
+                ->performedOn($user)
                 ->causedBy($user)
-                ->withProperties(['ip' => request()->ip(), 'user_agent' => request()->userAgent()])
-                ->log('System Logout from ' . request()->ip() . ' and ' . request()->userAgent());
+                ->withProperties([
+                    'action' => 'Logout',
+                    'causer_name' => $user->name ?? null,
+                    'causer_email' => $user->email ?? null,
+                    'ip' => request()->ip(),
+                    'user_agent' => request()->userAgent(),
+                ])
+                ->log("{$name} logged out from " . request()->ip());
         });
     }
 }

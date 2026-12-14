@@ -59,6 +59,36 @@
         if (!name || name === 'default') return 'System Event';
         return name.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
     };
+
+    const getCauserName = (log) => {
+        return log.causer?.name || log.properties?.causer_name || 'System Auto';
+    };
+
+    const getCauserEmail = (log) => {
+        return log.causer?.email || log.properties?.causer_email || 'automated-task@cvsu.edu.ph';
+    };
+
+    const getActionLabel = (log) => {
+        if (log.properties?.action) return log.properties.action;
+        if (log.event) {
+            return log.event.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+        }
+        return null;
+    };
+
+    const getActionBadgeClass = (log) => {
+        const evt = (log.event || log.properties?.action || '').toLowerCase();
+        if (evt.includes('upload') || evt.includes('create')) {
+            return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/20 dark:text-emerald-300 dark:border-emerald-800';
+        }
+        if (evt.includes('delete') || evt.includes('unshare') || evt.includes('remove')) {
+            return 'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/20 dark:text-red-300 dark:border-red-800';
+        }
+        if (evt.includes('lock')) {
+            return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/20 dark:text-amber-300 dark:border-amber-800';
+        }
+        return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-800';
+    };
 </script>
 
 <template>
@@ -69,7 +99,7 @@
                 <div class="flex flex-wrap gap-2 px-4 pt-4 pb-2">
                     <Link class="text-[#4c669a] hover:text-primary transition-colors text-sm font-medium leading-normal" :href="route('dashboard')">Home</Link>
                     <span class="text-[#4c669a] text-sm font-medium leading-normal">/</span>
-                    <span class="text-[#4c669a] text-sm font-medium leading-normal">Admin</span>
+                    <span class="text-[#4c669a] text-sm font-medium leading-normal">Overview</span>
                     <span class="text-[#4c669a] text-sm font-medium leading-normal">/</span>
                     <span class="text-[#0d121b] dark:text-white text-sm font-medium leading-normal">Activity Logs</span>
                 </div>
@@ -158,19 +188,19 @@
                                     <tr v-for="log in logs.data" :key="log.id" class="hover:bg-gray-50/80 dark:hover:bg-gray-800/50 transition-colors group">
                                         <td class="px-6 py-4 whitespace-nowrap">
                                             <div class="flex flex-col">
-                                                <span class="font-bold text-[#0d121b] dark:text-gray-200">{{ new Date(log.created_at).toLocaleDateString() }}</span>
-                                                <span class="text-xs text-[#4c669a]">{{ new Date(log.created_at).toLocaleTimeString() }}</span>
+                                                <span class="font-bold text-[#0d121b] dark:text-gray-200">{{ log.created_at ? new Date(log.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'N/A' }}</span>
+                                                <span class="text-xs text-[#4c669a]">{{ log.created_at ? new Date(log.created_at).toLocaleTimeString() : '' }}</span>
                                             </div>
                                         </td>
                                         <td class="px-6 py-4 whitespace-nowrap">
                                             <div class="flex items-center gap-3">
                                                 <div class="size-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary font-bold text-xs shrink-0 overflow-hidden shadow-sm">
-                                                    <img v-if="log.causer?.google_info?.avatar" :src="log.causer.google_info.avatar" :alt="log.causer.name" class="w-full h-full object-cover">
-                                                    <span v-else>{{ log.causer?.name?.substring(0, 2).toUpperCase() || 'SYS' }}</span>
+                                                    <img v-if="log.causer?.google_info?.avatar" :src="log.causer.google_info.avatar" :alt="getCauserName(log)" class="w-full h-full object-cover">
+                                                    <span v-else>{{ getCauserName(log).substring(0, 2).toUpperCase() }}</span>
                                                 </div>
                                                 <div>
-                                                    <p class="font-bold text-[#0d121b] dark:text-white">{{ log.causer?.name || 'System Auto' }}</p>
-                                                    <p class="text-xs text-[#4c669a]">{{ log.causer?.email || 'automated-task@cvsu.edu.ph' }}</p>
+                                                    <p class="font-bold text-[#0d121b] dark:text-white">{{ getCauserName(log) }}</p>
+                                                    <p class="text-xs text-[#4c669a]">{{ getCauserEmail(log) }}</p>
                                                 </div>
                                             </div>
                                         </td>
@@ -181,10 +211,15 @@
                                             <span v-else class="text-xs text-gray-400 italic">N/A</span>
                                         </td>
                                         <td class="px-6 py-4 whitespace-nowrap">
-                                            <span class="inline-flex items-center gap-1.5 rounded-full bg-amber-50 dark:bg-amber-900/20 px-3 py-1 text-xs font-bold text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-900/50 shadow-sm">
-                                                <span class="size-2 rounded-full bg-amber-500 animate-pulse"></span>
-                                                {{ getLogNameLabel(log.log_name) }}
-                                            </span>
+                                            <div class="flex flex-col gap-1 items-start">
+                                                <span class="inline-flex items-center gap-1.5 rounded-full bg-amber-50 dark:bg-amber-900/20 px-3 py-1 text-xs font-bold text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-900/50 shadow-sm">
+                                                    <span class="size-2 rounded-full bg-amber-500 animate-pulse"></span>
+                                                    {{ getLogNameLabel(log.log_name) }}
+                                                </span>
+                                                <span v-if="getActionLabel(log)" class="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold border" :class="getActionBadgeClass(log)">
+                                                    {{ getActionLabel(log) }}
+                                                </span>
+                                            </div>
                                         </td>
                                         <td class="px-6 py-5 text-[#0d121b] dark:text-gray-300 font-medium leading-relaxed">
                                             {{ log.description }}

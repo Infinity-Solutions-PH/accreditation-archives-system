@@ -1,10 +1,22 @@
 <script setup>
     import { ref, onMounted, onUnmounted, watch } from 'vue';
-    import { Link } from '@inertiajs/vue3';
+    import { Link, usePage } from '@inertiajs/vue3';
     import axios from 'axios';
     import Sidebar from '@shared/Partials/Sidebar.vue';
     import NotificationDropdown from '@/components/NotificationDropdown.vue';
     import ToastList from '@/Components/ToastList.vue';
+
+    const page = usePage();
+
+    watch(
+        () => page.props.flash?.error,
+        (err) => {
+            if (err && window.toast) {
+                window.toast(err, 'error');
+            }
+        },
+        { immediate: true }
+    );
 
     const isUserDropdownOpen = ref(false);
     const dropdownRef = ref(null);
@@ -144,19 +156,31 @@
                                     <span class="material-symbols-outlined text-[16px]">event</span> Events
                                 </div>
                                 <div class="px-2">
-                                    <Link v-for="event in searchResults.events" :key="event.id"
-                                          :href="route('areas', { event: event.slug })"
-                                          @click="showResults = false"
-                                          class="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-gray-800/60 group transition-all">
-                                        <div class="size-8 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-500 flex items-center justify-center shrink-0">
-                                            <span class="material-symbols-outlined text-[18px]">calendar_today</span>
+                                    <template v-for="event in searchResults.events" :key="event.id">
+                                        <div v-if="$page.props.auth.is_accreditor && event.is_frozen"
+                                             class="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-slate-50/70 dark:bg-gray-800/30 opacity-75 cursor-not-allowed">
+                                            <div class="size-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center shrink-0">
+                                                <span class="material-symbols-outlined text-[18px]">lock</span>
+                                            </div>
+                                            <div class="flex-1 min-w-0">
+                                                <p class="text-sm font-bold text-slate-600 dark:text-slate-400 truncate">{{ event.title }}</p>
+                                                <p class="text-[11px] text-slate-400">Event Frozen (Archived)</p>
+                                            </div>
                                         </div>
-                                        <div class="flex-1 min-w-0">
-                                            <p class="text-sm font-bold text-slate-700 dark:text-slate-200 truncate">{{ event.title }}</p>
-                                            <p class="text-[11px] text-slate-400">Accreditation Session</p>
-                                        </div>
-                                        <span class="material-symbols-outlined text-[18px] opacity-0 group-hover:opacity-100 transition-all text-primary translate-x-2 group-hover:translate-x-0">chevron_right</span>
-                                    </Link>
+                                        <Link v-else
+                                              :href="route('areas', { event: event.slug })"
+                                              @click="showResults = false"
+                                              class="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-gray-800/60 group transition-all">
+                                            <div class="size-8 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-500 flex items-center justify-center shrink-0">
+                                                <span class="material-symbols-outlined text-[18px]">calendar_today</span>
+                                            </div>
+                                            <div class="flex-1 min-w-0">
+                                                <p class="text-sm font-bold text-slate-700 dark:text-slate-200 truncate">{{ event.title }}</p>
+                                                <p class="text-[11px] text-slate-400">Accreditation Session</p>
+                                            </div>
+                                            <span class="material-symbols-outlined text-[18px] opacity-0 group-hover:opacity-100 transition-all text-primary translate-x-2 group-hover:translate-x-0">chevron_right</span>
+                                        </Link>
+                                    </template>
                                 </div>
                             </div>
 

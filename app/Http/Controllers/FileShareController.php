@@ -68,11 +68,21 @@ class FileShareController extends Controller
             'updated_at' => now(),
         ]);
 
+        $actor = auth()->user();
         activity()
-            ->useLog('files')
+            ->useLog('file_management')
+            ->event('shared')
             ->performedOn($file)
-            ->causedBy(auth()->user())
-            ->log("Shared file (ID: {$file->id}) with User: {$user->name}");
+            ->causedBy($actor)
+            ->withProperties([
+                'action' => 'Shared File',
+                'causer_name' => $actor?->name,
+                'causer_email' => $actor?->email,
+                'file_title' => $file->title,
+                'filename' => $file->original_filename,
+                'shared_with' => $user->name,
+            ])
+            ->log(($actor?->name ?? 'User') . " shared file '{$file->title}' ({$file->original_filename}) with {$user->name}");
 
         return response()->json(['message' => 'File shared successfully.']);
     }

@@ -14,6 +14,10 @@ class UserResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        if (!$this->resource) {
+            return [];
+        }
+
         return [
             'id' => $this->id,
             'name' => $this->name,
@@ -43,9 +47,9 @@ class UserResource extends JsonResource
                 'id' => $this->program->id,
                 'name' => $this->program->name,
             ]),
-            'google_info' => $this->whenLoaded('googleInfo', fn() => [
+            'google_info' => $this->whenLoaded('googleInfo', fn() => $this->googleInfo ? [
                 'avatar' => $this->googleInfo->avatar,
-            ]),
+            ] : null),
         ];
     }
 }

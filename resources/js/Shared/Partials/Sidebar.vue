@@ -51,7 +51,7 @@
                             <template #icon>safety_divider</template>
                             <template #label>Taskforce</template>
                         </SidebarLink>
-                        <SidebarLink :href="route('activity-logs')" v-if="page.props.auth?.roles?.includes('admin')">
+                        <SidebarLink :href="route('activity-logs')" v-if="page.props.auth?.roles?.some(r => ['admin', 'ido_staff', 'college_officer'].includes(r))">
                             <template #icon>history</template>
                             <template #label>Activity Logs</template>
                         </SidebarLink>

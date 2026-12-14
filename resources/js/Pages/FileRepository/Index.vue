@@ -1,6 +1,7 @@
 <script setup>
     import { ref, onMounted, onUnmounted } from 'vue';
-    import { Link, router } from '@inertiajs/vue3';
+    import { Link, router, usePage } from '@inertiajs/vue3';
+    import axios from 'axios';
     import AppLayout from '@shared/Layouts/App.vue';
     import UploadModal from '@/components/UploadModal.vue';
     import FileViewerModal from '@/components/FileViewerModal.vue';
@@ -66,9 +67,46 @@
         isShareModalOpen.value = true;
     };
 
+    const page = usePage();
+
+    const isFileOwner = (file) => {
+        const ownerId = file?.uploaded_by_id ?? (typeof file?.uploaded_by === 'object' ? file?.uploaded_by?.id : file?.uploaded_by);
+        return Number(ownerId) === Number(page.props.auth?.user?.id);
+    };
+
     const openEditModal = (file) => {
+        if (!isFileOwner(file)) {
+            if (window.toast) window.toast("You can't edit this file because you're not the owner.", 'error');
+            return;
+        }
+        if (file.is_locked) {
+            if (window.toast) window.toast('This file is locked. Unlock it first before editing.', 'error');
+            return;
+        }
         activeFile.value = file;
         isEditModalOpen.value = true;
+    };
+
+    const isTogglingLockId = ref(null);
+    const toggleLockFile = async (file) => {
+        if (!isFileOwner(file)) {
+            if (window.toast) window.toast("You can't lock or unlock this file because you're not the owner.", 'error');
+            return;
+        }
+        if (isTogglingLockId.value === file.id) return;
+        isTogglingLockId.value = file.id;
+        try {
+            const res = await axios.post(route('files.toggle-lock', file.id));
+            if (window.toast) {
+                window.toast(res.data.message || (res.data.is_locked ? 'File locked.' : 'File unlocked.'), 'success');
+            }
+            router.reload({ preserveScroll: true });
+        } catch (e) {
+            const msg = e.response?.data?.message || 'Failed to update file lock status.';
+            if (window.toast) window.toast(msg, 'error');
+        } finally {
+            isTogglingLockId.value = null;
+        }
     };
 
     const copyPermanentLink = async (file) => {
@@ -107,6 +145,18 @@
     const isDeleting = ref(false);
 
     const handleDeleteFile = (file) => {
+        if (!isFileOwner(file)) {
+            if (window.toast) {
+                window.toast("You can't delete this file because you're not the owner.", 'error');
+            }
+            return;
+        }
+        if (file.is_locked) {
+            if (window.toast) {
+                window.toast('This file is locked. Unlock it first before deleting.', 'error');
+            }
+            return;
+        }
         fileToDelete.value = file;
         isDeleteModalOpen.value = true;
     };
@@ -121,6 +171,12 @@
                 isDeleteModalOpen.value = false;
                 fileToDelete.value = null;
                 if (window.toast) window.toast('File deleted successfully.', 'success');
+            },
+            onError: (errors) => {
+                const msg = errors.message || Object.values(errors)[0] || "You can't delete this file because you're not the owner.";
+                if (window.toast) window.toast(msg, 'error');
+                isDeleteModalOpen.value = false;
+                fileToDelete.value = null;
             },
             onFinish: () => {
                 isDeleting.value = false;
@@ -360,7 +416,13 @@
                                 <td class="p-4 flex items-center gap-3">
                                     <span class="material-symbols-outlined text-slate-400">{{ getFileIcon(file.extension) }}</span>
                                     <div class="flex flex-col min-w-0">
-                                        <span class="text-sm font-semibold text-slate-900 dark:text-white truncate">{{ file.title }}</span>
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="text-sm font-semibold text-slate-900 dark:text-white truncate">{{ file.title }}</span>
+                                            <span v-if="file.is_locked" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300" title="Locked against editing and deletion">
+                                                <span class="material-symbols-outlined text-[12px]">lock</span>
+                                                Locked
+                                            </span>
+                                        </div>
                                         <span class="text-[11px] text-slate-500">{{ file.size_human }} • {{ file.extension.toUpperCase() }}</span>
                                     </div>
                                 </td>
@@ -404,7 +466,18 @@
                                         </button>
 
                                         <button 
-                                            v-if="currentType !== 'shared' && ($page.props.auth.roles?.includes('admin') || file.uploaded_by === $page.props.auth.user.id)"
+                                            v-if="currentType !== 'shared' && isFileOwner(file)"
+                                            @click.stop="toggleLockFile(file)"
+                                            :disabled="isTogglingLockId === file.id"
+                                            class="p-2 rounded-lg transition-colors"
+                                            :class="file.is_locked ? 'text-amber-600 bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 hover:bg-amber-50'"
+                                            :title="file.is_locked ? 'Unlock File' : 'Lock File (Prevent Edit/Delete)'"
+                                        >
+                                            <span class="material-symbols-outlined text-[20px]">{{ file.is_locked ? 'lock' : 'lock_open' }}</span>
+                                        </button>
+
+                                        <button 
+                                            v-if="currentType !== 'shared' && isFileOwner(file)"
                                             @click.stop="openEditModal(file)"
                                             class="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
                                             title="Edit / Replace"
@@ -413,10 +486,10 @@
                                         </button>
 
                                         <button 
-                                            v-if="$page.props.auth.roles?.includes('admin') || $page.props.auth.roles?.includes('ido_staff') || file.uploaded_by === $page.props.auth.user.id"
+                                            v-if="!$page.props.auth.is_accreditor"
                                             @click.stop="handleDeleteFile(file)"
                                             class="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                                            title="Delete File Permanently"
+                                            title="Delete File"
                                         >
                                             <span class="material-symbols-outlined text-[20px]">delete_forever</span>
                                         </button>
@@ -522,7 +595,13 @@
                                         <span class="material-symbols-outlined">{{ getFileIcon(file.extension) }}</span>
                                     </div>
                                     <div class="flex flex-col">
-                                        <span class="font-medium text-slate-900 dark:text-slate-200 text-sm">{{ file.title }}</span>
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="font-medium text-slate-900 dark:text-slate-200 text-sm">{{ file.title }}</span>
+                                            <span v-if="file.is_locked" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300" title="Locked against editing and deletion">
+                                                <span class="material-symbols-outlined text-[12px]">lock</span>
+                                                Locked
+                                            </span>
+                                        </div>
                                         <span class="text-xs text-slate-500">{{ file.size_human }} • {{ file.extension.toUpperCase() }}</span>
                                     </div>
                                 </div>
@@ -600,7 +679,18 @@
                                     </button>
 
                                     <button 
-                                        v-if="currentType !== 'shared' && ($page.props.auth.roles?.includes('admin') || file.uploaded_by === $page.props.auth.user.id)"
+                                        v-if="currentType !== 'shared' && isFileOwner(file)"
+                                        @click.stop="toggleLockFile(file)"
+                                        :disabled="isTogglingLockId === file.id"
+                                        class="p-2 rounded-lg transition-colors"
+                                        :class="file.is_locked ? 'text-amber-600 bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 hover:bg-amber-50'"
+                                        :title="file.is_locked ? 'Unlock File' : 'Lock File (Prevent Edit/Delete)'"
+                                    >
+                                        <span class="material-symbols-outlined text-[20px]">{{ file.is_locked ? 'lock' : 'lock_open' }}</span>
+                                    </button>
+
+                                    <button 
+                                        v-if="currentType !== 'shared' && isFileOwner(file)"
                                         @click.stop="openEditModal(file)"
                                         class="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
                                         title="Edit / Replace"
@@ -609,10 +699,10 @@
                                     </button>
 
                                     <button 
-                                        v-if="currentType === 'general' ? (file.uploaded_by === $page.props.auth.user.id) : ($page.props.auth.roles?.includes('admin') || $page.props.auth.roles?.includes('ido_staff') || $page.props.auth.roles?.includes('college_officer') || file.uploaded_by === $page.props.auth.user.id)"
+                                        v-if="!$page.props.auth.is_accreditor"
                                         @click.stop="handleDeleteFile(file)"
                                         class="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                                        title="Delete File Permanently"
+                                        title="Delete File"
                                     >
                                         <span class="material-symbols-outlined text-[20px]">delete_forever</span>
                                     </button>

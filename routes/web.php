@@ -74,6 +74,7 @@ Route::middleware(['auth:web,accreditor', CheckRoleStatus::class])->group(functi
         Route::get('/files/search-events', [FileController::class, 'searchEvents'])->name('files.search-events');
         Route::get('/files/search-users', [FileController::class, 'searchUsers'])->name('files.search-users');
         Route::post('/files/requests/{accessRequest}/approve', [FileController::class, 'approveAccess'])->name('files.approve-access');
+        Route::post('/files/{file}/toggle-lock', [FileController::class, 'toggleLock'])->name('files.toggle-lock');
         Route::post('/files/{file}/update', [FileController::class, 'updateFile'])->name('files.update');
         Route::delete('/files/{file}', [FileController::class, 'destroy'])->name('files.destroy');
 
@@ -124,7 +125,7 @@ Route::middleware(['auth', CheckRoleStatus::class])->group(function() {
     Route::delete('/accreditors/{accreditor}', [UserManagementController::class, 'destroyAccreditor'])->name('accreditors.destroy');
     Route::post('/accreditors/{id}/restore', [UserManagementController::class, 'restoreAccreditor'])->name('accreditors.restore');
 
-    Route::middleware(['role:admin'])->group(function() {
+    Route::middleware(['role:admin|ido_staff|college_officer'])->group(function() {
         Route::get('/activity-logs', [ActivityLogController::class, 'index'])->name('activity-logs');
     });
 

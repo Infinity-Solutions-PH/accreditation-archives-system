@@ -83,11 +83,20 @@
         return file.uploaded_by_id === auth.user.id;
     };
 
+    const isFileOwner = (file) => {
+        const ownerId = file?.uploaded_by_id ?? (typeof file?.uploaded_by === 'object' ? file?.uploaded_by?.id : file?.uploaded_by);
+        return Number(ownerId) === Number(auth.user?.id);
+    };
+
     const isUnshareModalOpen = ref(false);
     const fileToUnshare = ref(null);
     const isUnsharing = ref(false);
 
     const handleUnshare = (file) => {
+        if (file.is_locked) {
+            if (window.toast) window.toast('This file is locked. Unlock it first before removing from folder.', 'error');
+            return;
+        }
         fileToUnshare.value = file;
         isUnshareModalOpen.value = true;
     };
@@ -99,9 +108,9 @@
         try {
             await axios.post(route('events.unshare', { event: props.event.slug, area: props.area.slug }), {
                 file_id: fileToUnshare.value.id,
-                subfolder: currentSubfolder.value || null,
-                parameter: currentParameter.value || null,
-                parameter_folder: currentParameterFolder.value || null
+                subfolder: fileToUnshare.value.pivot?.subfolder ?? (currentSubfolder.value || null),
+                parameter: fileToUnshare.value.pivot?.parameter ?? (currentParameter.value || null),
+                parameter_folder: fileToUnshare.value.pivot?.parameter_folder ?? (currentParameterFolder.value || null)
             });
             
             if (window.toast) {
@@ -127,6 +136,18 @@
     const isDeleting = ref(false);
 
     const handleDeleteFile = (file) => {
+        if (!isFileOwner(file)) {
+            if (window.toast) {
+                window.toast("You can't delete this file because you're not the owner.", 'error');
+            }
+            return;
+        }
+        if (file.is_locked) {
+            if (window.toast) {
+                window.toast('This file is locked. Unlock it first before deleting.', 'error');
+            }
+            return;
+        }
         fileToDelete.value = file;
         isDeleteModalOpen.value = true;
     };
@@ -141,6 +162,12 @@
                 isDeleteModalOpen.value = false;
                 fileToDelete.value = null;
                 if (window.toast) window.toast('File deleted successfully.', 'success');
+            },
+            onError: (errors) => {
+                const msg = errors.message || Object.values(errors)[0] || "You can't delete this file because you're not the owner.";
+                if (window.toast) window.toast(msg, 'error');
+                isDeleteModalOpen.value = false;
+                fileToDelete.value = null;
             },
             onFinish: () => {
                 isDeleting.value = false;
@@ -158,8 +185,45 @@
     };
 
     const openEditModal = (file) => {
+        if (!isFileOwner(file)) {
+            if (window.toast) window.toast("You can't edit this file because you're not the owner.", 'error');
+            return;
+        }
+        if (file.is_locked) {
+            if (window.toast) window.toast('This file is locked. Unlock it first before editing.', 'error');
+            return;
+        }
         activeFile.value = file;
         isEditModalOpen.value = true;
+    };
+
+    const isTogglingLockId = ref(null);
+    const toggleLockFile = async (file) => {
+        if (!isFileOwner(file)) {
+            if (window.toast) window.toast("You can't lock or unlock this file because you're not the owner.", 'error');
+            return;
+        }
+        if (isTogglingLockId.value === file.id) return;
+        isTogglingLockId.value = file.id;
+        try {
+            const res = await axios.post(route('files.toggle-lock', file.id));
+            if (window.toast) {
+                window.toast(res.data.message || (res.data.is_locked ? 'File locked.' : 'File unlocked.'), 'success');
+            }
+            router.reload({ preserveScroll: true });
+        } catch (e) {
+            const msg = e.response?.data?.message || 'Failed to update file lock status.';
+            if (window.toast) window.toast(msg, 'error');
+        } finally {
+            isTogglingLockId.value = null;
+        }
+    };
+
+    const getFileFolderTrail = (file) => {
+        if (!file?.pivot) return '';
+        return [file.pivot.subfolder, file.pivot.parameter, file.pivot.parameter_folder]
+            .filter(Boolean)
+            .join(' › ');
     };
 
     const copyPermanentLink = async (file) => {
@@ -701,8 +765,17 @@
                         <span class="material-symbols-outlined">{{ getFileIcon(file.extension) }}</span>
                     </div>
                     <div class="flex flex-col">
-                        <span class="font-medium text-slate-900 dark:text-slate-200 text-sm">{{ file.title }}</span>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="font-medium text-slate-900 dark:text-slate-200 text-sm">{{ file.title }}</span>
+                            <span v-if="file.is_locked" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300" title="Locked against editing and deletion">
+                                <span class="material-symbols-outlined text-[12px]">lock</span>
+                                Locked
+                            </span>
+                        </div>
                         <span class="text-xs text-slate-500">{{ file.size_human }} • {{ file.extension.toUpperCase() }}</span>
+                        <span v-if="search && getFileFolderTrail(file)" class="text-[11px] text-primary font-medium mt-0.5">
+                            {{ getFileFolderTrail(file) }}
+                        </span>
                     </div>
                 </div>
             </td>
@@ -764,9 +837,21 @@
                         <span class="material-symbols-outlined text-[20px]">share</span>
                     </button>
 
-                    <!-- Edit Meta/File -->
+                    <!-- Lock / Unlock (Owner Only) -->
                     <button 
-                        v-if="!auth.is_accreditor && (auth.roles.includes('admin') || file.uploaded_by_id === auth.user.id)"
+                        v-if="!auth.is_accreditor && isFileOwner(file)"
+                        @click.stop="toggleLockFile(file)"
+                        :disabled="isTogglingLockId === file.id"
+                        class="p-2 rounded-lg transition-colors tooltip"
+                        :class="file.is_locked ? 'text-amber-600 bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 hover:bg-amber-50'"
+                        :title="file.is_locked ? 'Unlock File' : 'Lock File (Prevent Edit/Delete)'"
+                    >
+                        <span class="material-symbols-outlined text-[20px]">{{ file.is_locked ? 'lock' : 'lock_open' }}</span>
+                    </button>
+
+                    <!-- Edit Meta/File (Owner Only) -->
+                    <button 
+                        v-if="!auth.is_accreditor && isFileOwner(file)"
                         @click.stop="openEditModal(file)"
                         class="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors tooltip"
                         title="Edit / Replace"
@@ -786,10 +871,10 @@
 
                     <!-- Delete Permanently -->
                     <button 
-                        v-if="!auth.is_accreditor && (auth.roles.includes('admin') || auth.roles.includes('ido_staff') || auth.roles.includes('college_officer') || file.uploaded_by_id === auth.user.id)"
+                        v-if="!auth.is_accreditor"
                         @click.stop="handleDeleteFile(file)"
                         class="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors tooltip"
-                        title="Delete File Permanently"
+                        title="Delete File"
                     >
                         <span class="material-symbols-outlined text-[20px]">delete_forever</span>
                     </button>

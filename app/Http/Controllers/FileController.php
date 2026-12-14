@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use App\Models\FileAccessRequest;
 use App\Services\ChunkedUploadService;
 use Illuminate\Support\Facades\Storage;
+use Spatie\Activitylog\Models\Activity;
 use App\Http\Requests\UploadChunkRequest;
 use App\Http\Requests\CreateTempFileRequest;
 use Illuminate\Support\Facades\Notification;
@@ -123,7 +124,9 @@ class FileController extends Controller
         
         // Authorization check for existing files (replacement/update)
         if ($file->path) {
-            $this->authorizeEdit($file);
+            if ($errorResponse = $this->checkOwnerAndLock($request, $file, 'edit')) {
+                return $errorResponse;
+            }
         }
 
         $this->service->updateMetadata($file, $request->metadata);
@@ -301,29 +304,118 @@ class FileController extends Controller
     }
 
     /**
+     * Toggle lock state on a file (owner only)
+     */
+    public function toggleLock(Request $request, File $file)
+    {
+        $this->checkActive();
+        $user = auth('web')->user();
+        $isOwner = $user && (int) $file->uploaded_by === (int) $user->id;
+
+        if (!$isOwner) {
+            $msg = "You can't lock or unlock this file because you're not the owner.";
+            return $request->expectsJson()
+                ? response()->json(['message' => $msg], 403)
+                : back()->withErrors(['message' => $msg]);
+        }
+
+        $file->is_locked = !$file->is_locked;
+        $file->save();
+
+        $actionVerb = $file->is_locked ? 'locked' : 'unlocked';
+        $actionTitle = $file->is_locked ? 'Locked File' : 'Unlocked File';
+
+        activity()
+            ->useLog('file_management')
+            ->event($actionVerb)
+            ->performedOn($file)
+            ->causedBy($user)
+            ->withProperties([
+                'action' => $actionTitle,
+                'causer_name' => $user->name,
+                'causer_email' => $user->email,
+                'file_title' => $file->title,
+                'filename' => $file->original_filename,
+            ])
+            ->log("{$user->name} {$actionVerb} file '{$file->title}' ({$file->original_filename})");
+
+        $successMessage = $file->is_locked
+            ? 'File locked successfully. Editing and deletion are now disabled.'
+            : 'File unlocked successfully.';
+
+        return $request->expectsJson()
+            ? response()->json(['status' => 'ok', 'is_locked' => $file->is_locked, 'message' => $successMessage])
+            : back()->with('message', $successMessage);
+    }
+
+    /**
      * Replace file content while keeping metadata
      */
     public function updateFile(Request $request, File $file)
     {
-        $this->authorizeEdit($file);
+        $this->checkActive();
+        if ($errorResponse = $this->checkOwnerAndLock($request, $file, 'edit')) {
+            return $errorResponse;
+        }
 
         $request->validate([
-            'tmp_id' => 'required|string|exists:files,tmp_id',
+            'tmp_id' => 'nullable|string',
             'metadata.title' => 'nullable|string|max:255',
             'metadata.description' => 'nullable|string|max:1000',
         ]);
 
-        // Delete old file if new chunks were merged
-        $oldPath = str_replace('private/', '', $file->path);
-        if ($request->tmp_id !== $file->tmp_id) {
-             if (Storage::disk('local')->exists($oldPath)) {
-                Storage::disk('local')->delete($oldPath);
+        $user = auth('web')->user();
+        $wasReplaced = false;
+
+        if ($request->filled('tmp_id') && $request->tmp_id !== $file->tmp_id) {
+            $replacement = File::where('tmp_id', $request->tmp_id)->first();
+            if ($replacement && $replacement->id !== $file->id) {
+                $oldPath = str_replace('private/', '', (string) $file->path);
+                if ($oldPath && Storage::disk('local')->exists($oldPath)) {
+                    Storage::disk('local')->delete($oldPath);
+                }
+
+                $file->path = $replacement->path;
+                $file->size = $replacement->size;
+                $file->original_filename = $replacement->original_filename;
+                $file->extension = $replacement->extension;
+                $file->tmp_id = $replacement->tmp_id;
+                $wasReplaced = true;
+
+                Activity::where('subject_type', File::class)
+                    ->where('subject_id', $replacement->id)
+                    ->delete();
+                $replacement->path = null;
+                $replacement->saveQuietly();
+                $replacement->delete();
             }
         }
 
-        // Update with new physical file (the merge service should have already updated paths if complete was called)
-        // Here we just ensure metadata is updated
-        $this->service->updateMetadata($file, $request->metadata);
+        $metadata = $request->input('metadata', []);
+        if (array_key_exists('title', $metadata) && $metadata['title'] !== null) {
+            $file->title = $metadata['title'];
+        }
+        if (array_key_exists('description', $metadata)) {
+            $file->description = $metadata['description'];
+        }
+        $file->save();
+
+        if ($user) {
+            $verb = $wasReplaced ? 'replaced and updated' : 'updated';
+            activity()
+                ->useLog('file_management')
+                ->event($wasReplaced ? 'replaced' : 'updated')
+                ->performedOn($file)
+                ->causedBy($user)
+                ->withProperties([
+                    'action' => $wasReplaced ? 'Replaced File' : 'Updated File',
+                    'causer_name' => $user->name,
+                    'causer_email' => $user->email,
+                    'file_title' => $file->title,
+                    'filename' => $file->original_filename,
+                ])
+                ->log("{$user->name} {$verb} file '{$file->title}' ({$file->original_filename})");
+        }
 
         return response()->json(['status' => 'ok', 'file' => $file->fresh()]);
     }
@@ -410,22 +502,16 @@ class FileController extends Controller
     /**
      * Delete a file and its relationships
      */
-    public function destroy(File $file)
+    public function destroy(Request $request, File $file)
     {
-        // 1. Authorize (owner or admin/ido_staff)
-        $user = auth()->user();
-        $isOwner = $file->uploaded_by === $user->id;
-        
-        if ($file->is_general) {
-            if (!$isOwner) {
-                abort(403, 'Only the owner of a general file can delete it.');
-            }
-        } else {
-            $isAdminOrStaff = $user->hasRole(['admin', 'ido_staff']);
-            if (!$isOwner && !$isAdminOrStaff) {
-                abort(403, 'You do not have permission to delete this file.');
-            }
+        $this->checkActive();
+        // 1. Authorize strictly owner-only and ensure file is unlocked
+        if ($errorResponse = $this->checkOwnerAndLock($request, $file, 'delete')) {
+            return $errorResponse;
         }
+
+        $user = auth('web')->user();
+        $destination = $this->service->resolveDestinationLabel($file);
 
         // 2. Identify associated events and notify stakeholders
         $events = $file->accreditationEvents()->with('college')->get();
@@ -447,12 +533,21 @@ class FileController extends Controller
             }
         }
 
-        // 3. Log the action
+        // 3. Log detailed deletion action with real user name
         activity()
             ->useLog('file_management')
+            ->event('deleted')
             ->performedOn($file)
             ->causedBy($user)
-            ->log("File '{$file->title}' deleted by " . ($isOwner ? 'owner' : 'admin/staff'));
+            ->withProperties([
+                'action' => 'Deleted File',
+                'causer_name' => $user->name,
+                'causer_email' => $user->email,
+                'file_title' => $file->title,
+                'filename' => $file->original_filename,
+                'destination' => $destination,
+            ])
+            ->log("{$user->name} deleted file '{$file->title}' ({$file->original_filename}) from {$destination}");
 
         // 4. Clean up relationships
         $file->accreditationEvents()->detach();
@@ -518,19 +613,44 @@ class FileController extends Controller
         // Log the action
         activity()
             ->useLog('file_management')
+            ->event('exported')
             ->causedBy($user)
-            ->log("Generated files CSV report");
+            ->withProperties([
+                'action' => 'Exported Report',
+                'causer_name' => $user->name,
+                'causer_email' => $user->email,
+            ])
+            ->log("{$user->name} generated files CSV report");
 
         return response()->stream($callback, 200, $headers);
     }
 
-    private function authorizeEdit(File $file)
+    private function checkOwnerAndLock(Request $request, File $file, string $action)
     {
-        $user = auth()->user();
-        $isOwner = $file->uploaded_by === $user->id;
-        $isAdmin = $user->hasRole('admin');
-        
-        if (!$isOwner && !$isAdmin) abort(403, 'Only the uploader or administrators can modify this file.');
+        $user = auth('web')->user();
+        $isOwner = $user && (int) $file->uploaded_by === (int) $user->id;
+
+        if (!$isOwner) {
+            $msg = $action === 'delete'
+                ? "You can't delete this file because you're not the owner."
+                : "You can't edit this file because you're not the owner.";
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $msg], 403)
+                : back()->withErrors(['message' => $msg]);
+        }
+
+        if ($file->is_locked) {
+            $msg = $action === 'delete'
+                ? 'This file is locked. Unlock it first before deleting.'
+                : 'This file is locked. Unlock it first before editing.';
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $msg], 423)
+                : back()->withErrors(['message' => $msg]);
+        }
+
+        return null;
     }
 
     private function authorizeAccess(File $file)

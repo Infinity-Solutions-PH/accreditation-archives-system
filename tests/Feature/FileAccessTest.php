@@ -392,16 +392,20 @@ test('only the owner of a general file can delete it', function () {
         'is_general' => true,
     ]);
 
-    // 1. Try deleting as other college officer (should be blocked)
+    // 1. Try deleting as other college officer (should be blocked with toast error message, file preserved)
     $this->actingAs($otherUser);
     $this->withoutMiddleware(CheckRoleStatus::class);
     $response = $this->delete(route('files.destroy', $file));
-    $response->assertStatus(403);
+    $response->assertStatus(302);
+    $response->assertSessionHasErrors('message');
+    $this->assertDatabaseHas('files', ['id' => $file->id]);
 
     // 2. Try deleting as owner (should succeed)
     $this->actingAs($owner);
     $response = $this->delete(route('files.destroy', $file));
     $response->assertStatus(302); // Redirect back
+    $response->assertSessionHasNoErrors();
+    $this->assertDatabaseMissing('files', ['id' => $file->id]);
 });
 
 test('non-owner admin cannot delete a general file', function () {
@@ -423,9 +427,11 @@ test('non-owner admin cannot delete a general file', function () {
         'is_general' => true,
     ]);
 
-    // Try deleting as admin (should be blocked since general files can ONLY be deleted by their uploader/owner)
+    // Try deleting as admin (should be blocked with toast error message, file preserved)
     $this->actingAs($admin);
     $this->withoutMiddleware(CheckRoleStatus::class);
     $response = $this->delete(route('files.destroy', $file));
-    $response->assertStatus(403);
+    $response->assertStatus(302);
+    $response->assertSessionHasErrors('message');
+    $this->assertDatabaseHas('files', ['id' => $file->id]);
 });

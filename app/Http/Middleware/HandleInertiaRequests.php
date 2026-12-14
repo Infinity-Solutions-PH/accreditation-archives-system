@@ -48,6 +48,10 @@ class HandleInertiaRequests extends Middleware
                 'roles' => $user && method_exists($user, 'getRoleNames') ? $user->getRoleNames() : [],
                 'is_accreditor' => $user instanceof Accreditor,
             ],
+            'flash' => [
+                'message' => fn () => $request->session()->get('message'),
+                'error' => fn () => $request->session()->get('error'),
+            ],
         ];
     }
 }

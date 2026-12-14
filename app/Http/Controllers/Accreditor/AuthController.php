@@ -53,6 +53,19 @@ class AuthController extends Controller
             }
 
             $request->session()->regenerate();
+
+            activity()
+                ->useLog('authentication')
+                ->event('login')
+                ->performedOn($user)
+                ->causedBy($user)
+                ->withProperties([
+                    'action' => 'Login',
+                    'causer_name' => $user->name,
+                    'causer_email' => $user->email,
+                ])
+                ->log("{$user->name} (Accreditor) logged in via credentials.");
+
             return redirect()->intended(route('accreditor.dashboard'));
         }
 

@@ -18,6 +18,20 @@ class AccreditationEvent extends Model
         'expires_at' => 'datetime',
     ];
 
+    protected $appends = [
+        'is_frozen',
+    ];
+
+    public function isFrozen(): bool
+    {
+        return $this->status !== 'active' || ($this->expires_at && !$this->expires_at->isFuture());
+    }
+
+    public function getIsFrozenAttribute(): bool
+    {
+        return $this->isFrozen();
+    }
+
     protected static function booted()
     {
         static::creating(function ($event) {

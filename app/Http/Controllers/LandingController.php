@@ -8,10 +8,12 @@ use App\Models\User;
 use Inertia\Inertia;
 use App\Models\College;
 use App\Models\Program;
+use App\Models\Accreditor;
 use Illuminate\Http\Request;
 use App\Models\AccreditationEvent;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Activitylog\Models\Activity;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 class LandingController extends Controller
 {
@@ -55,8 +57,26 @@ class LandingController extends Controller
 
         $expiringEvents = $expiringEventsQuery->get();
 
-        $recentActivity = Activity::with('causer')
-            ->latest()
+        $recentActivityQuery = Activity::with(['causer' => function (MorphTo $morphTo) {
+            $morphTo->constrain([
+                User::class => fn ($q) => $q->withTrashed(),
+                Accreditor::class => fn ($q) => $q->withTrashed(),
+            ]);
+        }])->latest();
+
+        if ($user->hasRole('college_officer') && !$user->hasRole(['admin', 'ido_staff'])) {
+            $collegeId = $user->college_id;
+            $collegeUserIds = User::withTrashed()->where('college_id', $collegeId)->select('id');
+            $collegeEventIds = AccreditationEvent::where('college_id', $collegeId)->select('id');
+            $collegeFileIds = File::where('college_id', $collegeId)->select('id');
+            $recentActivityQuery->where(function ($scope) use ($collegeUserIds, $collegeEventIds, $collegeFileIds) {
+                $scope->where(fn ($q) => $q->where('causer_type', User::class)->whereIn('causer_id', $collegeUserIds))
+                      ->orWhere(fn ($q) => $q->where('subject_type', AccreditationEvent::class)->whereIn('subject_id', $collegeEventIds))
+                      ->orWhere(fn ($q) => $q->where('subject_type', File::class)->whereIn('subject_id', $collegeFileIds));
+            });
+        }
+
+        $recentActivity = $recentActivityQuery
             ->limit(5)
             ->get()
             ->map(function($activity) {
@@ -64,7 +84,7 @@ class LandingController extends Controller
                     'id' => $activity->id,
                     'log_name' => $activity->log_name,
                     'description' => $activity->description,
-                    'causer_name' => $activity->causer ? $activity->causer->name : 'System',
+                    'causer_name' => $activity->causer?->name ?? ($activity->properties['causer_name'] ?? 'System'),
                     'created_at_human' => $activity->created_at->diffForHumans(),
                     'properties' => $activity->properties,
                 ];

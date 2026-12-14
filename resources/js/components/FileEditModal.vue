@@ -70,9 +70,14 @@ const startReplacement = async () => {
         
         form.tmp_id = tmp_id;
         isReplacing.value = false;
-        alert('File uploaded successfully. Save changes to finalize.');
+        if (window.toast) {
+            window.toast('Replacement file uploaded. Click Save Changes to finalize.', 'success');
+        }
     } catch (e) {
-        alert('File replacement failed.');
+        const msg = e.response?.data?.message || 'File replacement failed.';
+        if (window.toast) {
+            window.toast(msg, 'error');
+        }
     } finally {
         isUploading.value = false;
     }
@@ -86,8 +91,16 @@ const submit = () => {
             description: form.description
         }
     }).then(res => {
+        if (window.toast) {
+            window.toast('File details updated successfully.', 'success');
+        }
         emit('updated', res.data.file);
         emit('close');
+    }).catch(e => {
+        const msg = e.response?.data?.message || 'Failed to update file.';
+        if (window.toast) {
+            window.toast(msg, 'error');
+        }
     });
 };
 

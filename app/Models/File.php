@@ -31,12 +31,14 @@ class File extends Model
         'tmp_id',
         'uploaded_by',
         'status',
-        'is_general'
+        'is_general',
+        'is_locked',
     ];
 
     protected $casts = [
         'expiration' => 'date',
         'is_general' => 'boolean',
+        'is_locked' => 'boolean',
     ];
 
     protected $hidden = [];
@@ -151,9 +153,14 @@ class File extends Model
         }
 
         if ($user instanceof Accreditor) {
-            // Accreditors see files shared specifically to events they are assigned to
+            // Accreditors see files shared specifically to active, non-expired events they are assigned to
             return $query->whereHas('accreditationEvents', function ($q) use ($user) {
-                $q->whereIn('accreditation_events.id', $user->events->pluck('id'));
+                $q->whereIn('accreditation_events.id', $user->events()->pluck('accreditation_events.id'))
+                  ->where('accreditation_events.status', 'active')
+                  ->where(function ($exp) {
+                      $exp->whereNull('accreditation_events.expires_at')
+                          ->orWhere('accreditation_events.expires_at', '>', now());
+                  });
             });
         }
 

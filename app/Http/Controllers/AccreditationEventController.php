@@ -87,11 +87,18 @@ class AccreditationEventController extends Controller
             'status' => 'active'
         ]);
 
+        $actor = auth()->user();
         activity()
             ->useLog('events')
+            ->event('created')
             ->performedOn($event)
-            ->causedBy(auth()->user())
-            ->log("Created accreditation event: {$event->title}");
+            ->causedBy($actor)
+            ->withProperties([
+                'action' => 'Created Event',
+                'causer_name' => $actor?->name,
+                'causer_email' => $actor?->email,
+            ])
+            ->log(($actor?->name ?? 'Admin') . " created accreditation event: {$event->title}");
 
         // Notify involved users
         $recipients = User::role(['college_officer', 'taskforce'])
@@ -130,11 +137,18 @@ class AccreditationEventController extends Controller
 
         $accreditationEvent->update($request->all());
 
+        $actor = auth()->user();
         activity()
             ->useLog('events')
+            ->event('updated')
             ->performedOn($accreditationEvent)
-            ->causedBy(auth()->user())
-            ->log("Updated accreditation event: {$accreditationEvent->title}");
+            ->causedBy($actor)
+            ->withProperties([
+                'action' => 'Updated Event',
+                'causer_name' => $actor?->name,
+                'causer_email' => $actor?->email,
+            ])
+            ->log(($actor?->name ?? 'Admin') . " updated accreditation event: {$accreditationEvent->title} (Status: {$accreditationEvent->status})");
 
         // Notify Stakeholders
         $user = auth()->user();
@@ -207,11 +221,21 @@ class AccreditationEventController extends Controller
             'updated_at' => now(),
         ]);
 
+        $sharedFile = File::find($request->file_id);
+        $sharedArea = Area::find($request->area_id);
         activity()
-            ->useLog('events')
+            ->useLog('file_management')
+            ->event('shared_to_event')
             ->performedOn($event)
-            ->causedBy(auth()->user())
-            ->log("Shared file (ID: {$request->file_id}) to event virtual drive: {$event->title}");
+            ->causedBy($user)
+            ->withProperties([
+                'action' => 'Shared File to Event',
+                'causer_name' => $user?->name,
+                'causer_email' => $user?->email,
+                'file_title' => $sharedFile?->title,
+                'filename' => $sharedFile?->original_filename,
+            ])
+            ->log(($user?->name ?? 'User') . " shared file '" . ($sharedFile?->title ?? "ID: {$request->file_id}") . "' to {$event->title}" . ($sharedArea ? " ({$sharedArea->code})" : ''));
 
         // Check if all areas are now complete
         $totalAreas = Area::count();
@@ -295,9 +319,7 @@ class AccreditationEventController extends Controller
         $user = auth()->user() ?? auth('accreditor')->user();
 
         if ($user instanceof Accreditor) {
-            if (!$user->events()->where('accreditation_events.id', $event->id)->exists()) {
-                return response()->json(['message' => 'Unauthorized action.'], 403);
-            }
+            return response()->json(['message' => 'Accreditors cannot remove files from an event.'], 403);
         } elseif ($user instanceof User) {
             if ($user->hasRole('college_officer')) {
                 if ($event->college_id !== $user->college_id) {
@@ -314,8 +336,12 @@ class AccreditationEventController extends Controller
 
         $file = File::findOrFail($request->file_id);
 
+        if ($file->is_locked) {
+            return response()->json(['message' => 'This file is locked. Unlock it first before removing from folder.'], 423);
+        }
+
         // Permissions: Only uploader or IDO Staff/Admin/College Officer
-        $isUploader = $file->uploaded_by === $user->id;
+        $isUploader = (int) $file->uploaded_by === (int) $user->id;
         $hasHigherRole = $user instanceof User && $user->hasRole(['admin', 'ido_staff', 'college_officer']);
 
         if (!$isUploader && !$hasHigherRole) {
@@ -329,11 +355,18 @@ class AccreditationEventController extends Controller
             ->wherePivot('parameter_folder', $request->parameter_folder)
             ->detach($file->id);
 
-        activity()->useLog('events')
+        activity()->useLog('file_management')
             ->event('file_unshared')
             ->performedOn($event)
             ->causedBy($user)
-            ->log("Removed file '{$file->title}' from {$area->code} -> " . ($request->subfolder ?: 'root') . ($request->parameter ? " -> {$request->parameter}" : "") . ($request->parameter_folder ? " -> {$request->parameter_folder}" : "") . " in event: {$event->title}");
+            ->withProperties([
+                'action' => 'Removed File from Folder',
+                'causer_name' => $user->name,
+                'causer_email' => $user->email,
+                'file_title' => $file->title,
+                'filename' => $file->original_filename,
+            ])
+            ->log("{$user->name} removed file '{$file->title}' from {$area->code} -> " . ($request->subfolder ?: 'root') . ($request->parameter ? " -> {$request->parameter}" : "") . ($request->parameter_folder ? " -> {$request->parameter_folder}" : "") . " in event: {$event->title}");
 
         // Notify Stakeholders
         $recipients = User::role(['admin', 'ido_staff', 'college_officer', 'taskforce'])
@@ -367,9 +400,16 @@ class AccreditationEventController extends Controller
         $query = $user->events()->with(['college', 'program']);
 
         if ($tab === 'active') {
-            $query->where('accreditation_events.expires_at', '>', now());
+            $query->where('accreditation_events.status', 'active')
+                  ->where(function ($q) {
+                      $q->whereNull('accreditation_events.expires_at')
+                        ->orWhere('accreditation_events.expires_at', '>', now());
+                  });
         } else {
-            $query->where('accreditation_events.expires_at', '<=', now());
+            $query->where(function ($q) {
+                $q->where('accreditation_events.status', '!=', 'active')
+                  ->orWhere('accreditation_events.expires_at', '<=', now());
+            });
         }
 
         return Inertia::render('Accreditor/Dashboard', [
